@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conversor Saldos LD</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: herramienta administrativa, sobria y segura, sin adornos.
+   IDEA: una ventanilla de recepción: se entrega el Excel, se devuelve el CSV con su comprobante.
+   PICTURE: la zona para soltar el archivo, grande, arriba de todo.
+   COLOUR and TYPE: blanco, tinta casi negra, rojo de la app como único acento; Public Sans.
+   LAYOUT: una columna; recepción, comprobante, vista previa, ayuda. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141416);--ink:light-dark(#1b1b1f,#ececef);--mute:light-dark(#5d5d66,#a3a3ad);--line:light-dark(#dedee3,#2e2e34);--soft:light-dark(#f6f5f3,#1d1d21);--red:light-dark(#b3202a,#ff6b6b);--ok:light-dark(#1d6b3a,#6fd69a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Public Sans",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:880px;margin:0 auto;padding:clamp(24px,4vw,48px) max(5vw,16px)}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;font-weight:800;margin:0 0 8px;text-wrap:balance}
+h2{font-size:20px;margin:0 0 12px}
+p{margin:0 0 12px}.mute{color:var(--mute)}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 20px;border-radius:8px;border:1px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer}
+button.main{background:var(--red);border-color:var(--red);color:#fff}
+button:focus-visible,.drop:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+button[disabled]{opacity:.5;cursor:not-allowed}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<style>
+.drop{display:grid;place-items:center;text-align:center;gap:10px;min-height:260px;margin:24px 0;padding:32px 20px;border:2px dashed var(--line);border-radius:14px;background:var(--soft);cursor:pointer;transition:border-color .15s,background .15s}
+.drop.over{border-color:var(--red);background:light-dark(#fbeeee,#2a1a1c)}
+.drop svg{width:64px;height:64px}
+.drop strong{font-size:20px}
+.drop input{position:absolute;width:1px;height:1px;opacity:0}
+</style>
+<h1>Convertir saldos de la app contable para AppSheet</h1>
+<p class="mute">Soltá el Excel <b>DeudasMasivas</b> tal como lo descarga la app contable. Se genera el CSV listo para la acción “Importar saldos LD”. El archivo no sale de tu computadora.</p>
+<label class="drop" id="drop" tabindex="0">
+  <svg viewBox="0 0 64 64" aria-hidden="true"><rect x="12" y="6" width="40" height="52" rx="5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M22 22h20M22 30h20M22 38h12" stroke="var(--red)" stroke-width="3" stroke-linecap="round"/></svg>
+  <strong>Soltá acá el archivo .xlsx</strong>
+  <span class="mute">o hacé clic para elegirlo</span>
+  <input type="file" id="file" accept=".xlsx,.xls">
+</label>
+
+<style>
+.status{padding:16px 18px;border-radius:10px;border:1px solid var(--line);margin-bottom:24px}
+.status.err{border-color:var(--red);color:var(--red)}
+.status.ok{border-color:var(--ok)}
+.status ul{margin:6px 0 0;padding-left:20px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin:12px 0 18px}
+.facts div{border-top:2px solid var(--ink);padding-top:6px}
+.facts b{display:block;font-size:clamp(18px,2.2vw,24px);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.facts span{font-size:13px;color:var(--mute)}
+.actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+</style>
+<div id="status" class="status mute" aria-live="polite">Esperando un archivo.</div>
+<section id="result" hidden>
+  <h2>Comprobante</h2>
+  <div class="facts" id="facts"></div>
+  <div class="actions">
+    <button class="main" id="save">Descargar CSV</button>
+    <span id="saveMsg" class="mute"></span>
+  </div>
+</section>
+
+<style>
+.scroll{overflow-x:auto;margin-top:28px;border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;font-size:13px;width:max-content}
+th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{background:var(--soft);position:sticky;top:0}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+<section id="preview" hidden>
+  <h2 style="margin-top:28px">Primeras filas del CSV</h2>
+  <div class="scroll"><table id="tbl"></table></div>
+</section>
+
+<style>
+details{margin-top:36px;border-top:1px solid var(--line);padding-top:16px}
+summary{cursor:pointer;font-weight:600;min-height:32px}
+details li{margin-bottom:6px}
+</style>
+<details>
+  <summary>Qué hace el conversor</summary>
+  <ul>
+    <li>Toma la hoja <b>Datos</b> y descarta las filas de título que agrega la app contable (nombre del colegio y filtros).</li>
+    <li>Verifica que estén las 19 columnas esperadas, de <i>Ciclo</i> a <i>Saldo</i>. Si falta alguna o cambió de nombre, avisa y no genera el archivo.</li>
+    <li>Separa columnas con punto y coma y escribe los importes con coma decimal y sin separador de miles (por ejemplo <code>50151</code> o <code>1234,50</code>), que es lo que espera AppSheet con la configuración “Spanish (Argentina)”.</li>
+    <li>Saca los espacios sobrantes de los textos y omite las filas vacías.</li>
+    <li>Agrega las columnas <b>LD</b> (lote, año-mes-día-hora-minuto de la conversión) e <b>ID</b>. Todas las filas llevan el mismo lote aunque la importación tarde varios minutos, y si el mismo CSV se importa dos veces, AppSheet actualiza las filas en lugar de duplicarlas.</li>
+  </ul>
+</details>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+{
+// CORE START
+const EXPECTED=["Ciclo","Curso","Edo.","Documento","Legajo","Apellido","Nombre","Responsable","Concepto","Año","Período","Importe","Interés","Bonificación","Becado","NC Aplicadas","Cobrado","Interés calculado","Saldo"];
+const NUMERIC=new Set(["Año","Importe","Interés","Bonificación","Becado","NC Aplicadas","Cobrado","Interés calculado","Saldo"]);
+function fmtNum(v){
+  if(v===null||v===undefined||v==="")return "";
+  if(typeof v==="number"){
+    if(Number.isInteger(v))return String(v);
+    const r=Math.round(v*100)/100;
+    return Number.isInteger(r)?String(r):r.toFixed(2).replace(".",",");
+  }
+  return String(v).trim();
+}
+function cell(v){
+  const s=String(v);
+  return /[;"\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
+}
+function loteAhora(d){
+  const p=n=>String(n).padStart(2,"0");
+  return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}`;
+}
+function convertRows(rows,lote){
+  const hi=rows.findIndex(r=>r&&String(r[0]??"").trim()==="Ciclo");
+  if(hi<0)return {error:["No se encontró la fila de encabezados (la que empieza con “Ciclo”). ¿Es el Excel de DeudasMasivas?"]};
+  const head=rows[hi].map(h=>String(h??"").trim());
+  const idx=EXPECTED.map(h=>head.indexOf(h));
+  const missing=EXPECTED.filter((h,i)=>idx[i]<0);
+  if(missing.length)return {error:["Faltan estas columnas: "+missing.join(", ")+"."]};
+  // ID y LD van en el CSV: todas las filas comparten el mismo lote (LD) y el ID es
+  // lote-número de fila, así una importación repetida actualiza en vez de duplicar.
+  const out=[["ID","LD",...EXPECTED].join(";")],preview=[];
+  let saldo=0,n=0;const legajos=new Set(),periodos=new Set();
+  for(const r of rows.slice(hi+1)){
+    if(!r||r.every(v=>v===null||v===undefined||String(v).trim()===""))continue;
+    const vals=EXPECTED.map((h,i)=>{const v=r[idx[i]];return NUMERIC.has(h)?fmtNum(v):(v==null?"":String(v).trim())});
+    n++;
+    out.push([lote+"-"+String(n).padStart(5,"0"),lote,...vals].map(cell).join(";"));
+    if(preview.length<8)preview.push(vals);
+    const s=r[idx[18]];if(typeof s==="number")saldo+=s;
+    legajos.add(vals[4]);if(vals[10])periodos.add(vals[10]);
+  }
+  return {csv:out.join("\r\n")+"\r\n",rows:out.length-1,saldo,alumnos:legajos.size,periodos:[...periodos],preview,lote};
+}
+// CORE END
+
+const $=id=>document.getElementById(id);
+const status=$("status"),drop=$("drop"),input=$("file");
+let current=null;
+const money=new Intl.NumberFormat("es-AR",{style:"currency",currency:"ARS",maximumFractionDigits:0});
+const intf=new Intl.NumberFormat("es-AR");
+
+function setStatus(kind,text,list){
+  status.className="status "+kind;status.textContent=text;
+  if(list){const ul=document.createElement("ul");for(const t of list){const li=document.createElement("li");li.textContent=t;ul.appendChild(li)}status.appendChild(ul)}
+}
+function outName(lote){return `Saldos_LD_${lote}.csv`}
+async function handle(file){
+  $("result").hidden=true;$("preview").hidden=true;current=null;$("saveMsg").textContent="";
+  if(!/\.xlsx?$/i.test(file.name)){setStatus("err","Ese archivo no es un Excel (.xlsx). Usá el que descarga la app contable.");return}
+  if(typeof XLSX==="undefined"){setStatus("err","No se pudo cargar el lector de Excel. Revisá la conexión y recargá la página.");return}
+  setStatus("mute","Leyendo "+file.name+"…");
+  try{
+    const wb=XLSX.read(await file.arrayBuffer(),{type:"array"});
+    const name=wb.SheetNames.includes("Datos")?"Datos":wb.SheetNames[0];
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:true,defval:null,blankrows:false});
+    const res=convertRows(rows,loteAhora(new Date()));
+    if(res.error){setStatus("err","No se generó el CSV.",res.error);return}
+    if(!res.rows){setStatus("err","El archivo no tiene filas de datos debajo del encabezado.");return}
+    current={csv:res.csv,name:outName(res.lote)};
+    setStatus("ok","Listo. Revisá el comprobante y descargá el CSV.");
+    const facts=[[intf.format(res.rows),"filas de saldo"],[intf.format(res.alumnos),"alumnos (legajos)"],[money.format(res.saldo),"saldo total"],[res.periodos.length===1?res.periodos[0]:res.periodos.length+" períodos","período"],[res.lote,"lote (LD)"]];
+    $("facts").innerHTML="";
+    for(const [b,s] of facts){const d=document.createElement("div"),bb=document.createElement("b"),ss=document.createElement("span");bb.textContent=b;ss.textContent=s;d.append(bb,ss);$("facts").appendChild(d)}
+    $("save").textContent="Descargar "+current.name;
+    $("result").hidden=false;
+    const t=$("tbl");t.innerHTML="";
+    const tr=document.createElement("tr");for(const h of EXPECTED){const th=document.createElement("th");th.textContent=h;tr.appendChild(th)}t.appendChild(tr);
+    for(const r of res.preview){const row=document.createElement("tr");r.forEach((v,i)=>{const td=document.createElement("td");td.textContent=v;if(NUMERIC.has(EXPECTED[i]))td.className="n";row.appendChild(td)});t.appendChild(row)}
+    $("preview").hidden=false;
+  }catch(e){setStatus("err","No se pudo leer el archivo: "+(e&&e.message?e.message:e))}
+}
+input.addEventListener("change",()=>{if(input.files[0])handle(input.files[0]);input.value=""});
+drop.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();input.click()}});
+for(const ev of ["dragenter","dragover"])drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over")});
+for(const ev of ["dragleave","drop"])drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over")});
+drop.addEventListener("drop",e=>{const f=e.dataTransfer.files[0];if(f)handle(f)});
+
+let downloads=null;
+if(window.claude&&claude.use)claude.use("downloads").then(d=>{downloads=d}).catch(()=>{});
+$("save").addEventListener("click",async()=>{
+  if(!current)return;
+  const msg=$("saveMsg");
+  const blob=new Blob([current.csv],{type:"text/csv;charset=utf-8"});
+  if(downloads){
+    try{await downloads.save({filename:current.name,data:blob});msg.textContent="Guardado. Ahora importalo en AppSheet con “Importar saldos LD”.";return}
+    catch(e){if(e&&e.code==="declined"){msg.textContent="Descarga cancelada.";return}}
+  }
+  // Descarga directa: funciona cuando la página se abre fuera del visor de Claude (por ejemplo, alojada en Cloudflare Pages).
+  try{
+    const url=URL.createObjectURL(blob),a=document.createElement("a");
+    a.href=url;a.download=current.name;document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),10000);
+    msg.textContent="Si la descarga no empezó, esta vista no permite descargar archivos. Usá la versión alojada del conversor.";
+  }catch(e){msg.textContent="Esta vista no permite descargar archivos. Usá la versión alojada del conversor."}
+});
+}
+</script>
+</body>
+</html>
